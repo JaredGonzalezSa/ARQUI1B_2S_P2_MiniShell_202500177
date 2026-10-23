@@ -1,47 +1,52 @@
 // ==========================================
-// src/io.s - Funciones de Entrada/Salida
+// Funciones de Entrada/Salida
 // ==========================================
 
 .text
 
-// ----------------------------------------------------
-// print_string
-// Imprime una cadena en la consola
-// Parámetros:
-//   x1: Dirección de la cadena
-//   x2: Longitud de la cadena
-// ----------------------------------------------------
-print_string:
-    stp x29, x30, [sp, #-16]!       // Prólogo: Guardar Frame Pointer y Link Register
+//========================================================
+// print_z
+// Imprime una cadena terminada en NUL
+// Entrada:
+//   x1 = dirección de la cadena terminada en NUL
+//========================================================
+print_z:
+    stp x29, x30, [sp, #-16]!       // Guardar Frame Pointer y Link Register en el stack
     mov x29, sp
 
-    mov x0, #1                      // File descriptor 1 (stdout)
-    mov x8, #64                     // Syscall write
-    svc #0
+    mov x2, #0                      // x2 = contador de longitud en bytes
+    mov x3, x1                      // x3 = puntero auxiliar para recorrer la cadena
+count_bytes:
+    ldrb w4, [x3]                   // Leer un byte (carácter actual) en w4
+    cbz w4, write_text              // Si es 0 (NUL), terminamos de contar
+    add x3, x3, #1                  // Avanzar al siguiente carácter
+    add x2, x2, #1                  // Incrementar longitud
+    b count_bytes
 
-    ldp x29, x30, [sp], #16         // Epílogo: Restaurar registros
+write_text:
+    mov x0, #1                      // x0 = 1 (stdout)
+    mov x8, #64                     // x8 = 64 write syscall 
+    svc #0                          // Llamada al sistema
+
+    ldp x29, x30, [sp], #16         // Restaurar stack
     ret
 
-// ----------------------------------------------------
-// clean_buffer
-// Llena un buffer con ceros (null bytes)
-// Parámetros:
-//   x0: Dirección base del buffer
-//   x1: Tamaño en bytes a limpiar
-// ----------------------------------------------------
-clean_buffer:
-    stp x29, x30, [sp, #-16]!       // Prólogo
+// ========================================================
+// read_line
+// Lee una línea desde el teclado (stdin)
+// Entrada:
+//   x1 = dirección del buffer donde guardar el texto
+//   x2 = tamaño máximo a leer
+// Salida:
+//   x0 = cantidad de bytes leídos (0 si es EOF, <0 si error)
+// ========================================================
+read_line:
+    stp x29, x30, [sp, #-16]!       // Guardar registros en el stack
     mov x29, sp
 
-    mov x2, #0                      // Contador = 0
-.L_clean_loop:
-    cmp x2, x1                      // ¿Contador == Tamaño?
-    b.ge .L_clean_done
-    
-    strb wzr, [x0, x2]              // Guardar byte 0 (wzr) en la posición [x0 + x2]
-    add x2, x2, #1                  // Contador++
-    b .L_clean_loop
+    mov x0, #0                      // x0 = 0 (stdin)
+    mov x8, #63                     // x8 = 63 read syscall
+    svc #0                          // Llamada al sistema
 
-.L_clean_done:
-    ldp x29, x30, [sp], #16         // Epílogo
+    ldp x29, x30, [sp], #16         // Restaurar stack
     ret

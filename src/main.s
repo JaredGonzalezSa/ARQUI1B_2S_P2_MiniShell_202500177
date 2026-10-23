@@ -1,63 +1,82 @@
 // ==========================================
-// src/main.s - Punto de entrada del MiniShell
+// Ciclo principal del MiniShell
 // ==========================================
 
 .data
-    prompt:         .asciz "MiniShell> "
-    prompt_len      = . - prompt
-    
-    msg_error_read: .asciz "Error al leer entrada.\n"
-    len_error_read  = . - msg_error_read
+    prompt:          .asciz "MiniShell> "
+    limit_error:     .asciz "Error: máximo 16 argumentos\n"
+    unknown_text:    .asciz "Comando desconocido: "
+    msg_error_read:  .asciz "Error al leer entrada.\n"
 
 .bss
     .balign 8
-    input_buffer:   .skip 128       // Buffer de 128 bytes para el comando del usuario
+    input_buffer:    .skip 256      // Buffer para almacenar la línea leída
+    .balign 8
+    argv:            .skip 136      // 16 punteros de 8 bytes (128) + 1 NULL final (8) = 136 bytes
 
 .text
 .global _start
-.include "src/io.s"                 // Incluimos nuestras funciones de E/S
+
+.include "src/io.s"
+.include "src/parser.s"
+.include "src/builtins.s"
 
 _start:
 shell_loop:
-    // 1. Imprimir el prompt
+    //Mostrar el prompt
     ldr x1, =prompt
-    mov x2, prompt_len
-    bl print_string                 // Llamada a función modular (usa el stack)
+    bl print_z
 
-    // 2. Limpiar el buffer antes de leer para no dejar basura de comandos anteriores
-    ldr x0, =input_buffer
-    mov x1, #128
-    bl clean_buffer
-
-    // 3. Leer entrada del usuario con syscall read (63)
-    mov x0, #0                      // File descriptor 0 (stdin)
-    ldr x1, =input_buffer           // Dónde guardar lo leído
-    mov x2, #128                    // Cuántos bytes leer máximo
-    mov x8, #63                     // Syscall read
-    svc #0                          // Ejecutar syscall
-    
-    // Verificar si read devolvió un error (x0 < 0)
-    cmp x0, #0
-    b.lt handle_read_error
-
-    // Si el usuario solo presiona Enter, x0 será 1 (solo lee el '\n')
-    // Por ahora, si es 1, simplemente volvemos a mostrar el prompt
-    cmp x0, #1
-    b.eq shell_loop
-
+    //Leer comando del usuario
     ldr x1, =input_buffer
-    mov x2, x0                      // Imprimimos la misma cantidad de bytes leídos
-    bl print_string
+    mov x2, #255                    // Dejar 1 byte para asegurar terminador NUL
+    bl read_line
 
-    // Repetir el ciclo infinito
+    // Verificar si hubo error (< 0) o fin de entrada Ctrl+D (== 0)
+    cmp x0, #0
+    b.lt read_failed
+    b.eq exit_shell                 // Si presiona Ctrl+D (EOF), salir limpiamente
+
+    //Colocar terminador NUL al final de los bytes leidos: input_buffer[x0] = 0
+    ldr x1, =input_buffer
+    strb wzr, [x1, x0]
+
+    //Analizar la línea (convertir input_buffer en arreglo argv)
+    ldr x0, =input_buffer
+    ldr x1, =argv
+    mov x2, #16
+    bl parse_line                   // Retorna argc en x0 o -1 16 palabras  
+
+    // Si el usuario solo presionó Enter o espacios (argc == 0), volver al prompt
+    cbz x0, shell_loop
+
+    // Si excedió los 16 argumentos (x0 < 0), mostrar error
+    cmp x0, #0
+    b.lt too_many_args
+
+    //Intentar ejecutar como comando interno (help, clear, echo, exit)
+    ldr x0, =argv
+    bl dispatch_builtin
+    cbnz x0, shell_loop             // Si retornó 1, ya se ejecutó; volver al prompt
+
+    //Si retornó 0.
+    ldr x1, =unknown_text
+    bl print_z
+    ldr x2, =argv
+    ldr x1, [x2]                    // Cargar argv[0]
+    bl print_z
+    ldr x1, =newline_text
+    bl print_z
     b shell_loop
 
-handle_read_error:
+too_many_args:
+    ldr x1, =limit_error
+    bl print_z
+    b shell_loop
+
+read_failed:
     ldr x1, =msg_error_read
-    mov x2, len_error_read
-    bl print_string
+    bl print_z
+exit_shell:
+    bl builtin_exit
     
-    // Terminar programa en caso de fallo crítico
-    mov x0, #1
-    mov x8, #93                     // Syscall exit (93)
-    svc #0
