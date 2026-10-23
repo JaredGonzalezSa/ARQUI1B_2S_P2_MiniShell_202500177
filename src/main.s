@@ -5,7 +5,6 @@
 .data
     prompt:          .asciz "MiniShell> "
     limit_error:     .asciz "Error: máximo 16 argumentos\n"
-    unknown_text:    .asciz "Comando desconocido: "
     msg_error_read:  .asciz "Error al leer entrada.\n"
 
 .bss
@@ -20,14 +19,15 @@
 .include "src/io.s"
 .include "src/parser.s"
 .include "src/builtins.s"
+.include "src/external.s"
 
 _start:
 shell_loop:
-    //Mostrar el prompt
+    //Mostrar el prompt personalizado
     ldr x1, =prompt
     bl print_z
 
-    //Leer comando del usuario
+    //Leer comando del usuario desde stdin
     ldr x1, =input_buffer
     mov x2, #255                    // Dejar 1 byte para asegurar terminador NUL
     bl read_line
@@ -37,7 +37,7 @@ shell_loop:
     b.lt read_failed
     b.eq exit_shell                 // Si presiona Ctrl+D (EOF), salir limpiamente
 
-    //Colocar terminador NUL al final de los bytes leidos: input_buffer[x0] = 0
+    //Colocar terminador NUL al final de los bytes leídos: input_buffer[x0] = 0
     ldr x1, =input_buffer
     strb wzr, [x1, x0]
 
@@ -45,7 +45,7 @@ shell_loop:
     ldr x0, =input_buffer
     ldr x1, =argv
     mov x2, #16
-    bl parse_line                   // Retorna argc en x0 o -1 16 palabras  
+    bl parse_line                   // Retorna argc en x0 (o -1 si hay más de 16 palabras)
 
     // Si el usuario solo presionó Enter o espacios (argc == 0), volver al prompt
     cbz x0, shell_loop
@@ -59,14 +59,9 @@ shell_loop:
     bl dispatch_builtin
     cbnz x0, shell_loop             // Si retornó 1, ya se ejecutó; volver al prompt
 
-    //Si retornó 0.
-    ldr x1, =unknown_text
-    bl print_z
-    ldr x2, =argv
-    ldr x1, [x2]                    // Cargar argv[0]
-    bl print_z
-    ldr x1, =newline_text
-    bl print_z
+    //Si no es interno, ejecutar como comando externo del sistema (ls, pwd, date, etc.)
+    ldr x0, =argv
+    bl execute_external
     b shell_loop
 
 too_many_args:
@@ -79,4 +74,3 @@ read_failed:
     bl print_z
 exit_shell:
     bl builtin_exit
-    
